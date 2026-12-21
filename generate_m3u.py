@@ -1,6 +1,6 @@
 # PandaTV 女性主播 m3u 生成器（GitHub Actions 每5分钟运行）
 # 只包含未登录可公开观看的房间；19+/密码/付费房接口会拒绝，不绕过。
-import json, urllib.parse, urllib.request, concurrent.futures, functools
+import json, os, urllib.parse, urllib.request, concurrent.futures, functools
 
 ROOMS = [
     ("리유❤️","liu0819"),("세랑✿","se26se26"),("미요☀","haruh1"),("옥지ღ","dhrwl57"),
@@ -103,6 +103,9 @@ def one(item, timeout=6):
 def collect(items, workers, timeout):
     with concurrent.futures.ThreadPoolExecutor(workers) as ex:
         return [r for r in ex.map(functools.partial(one, timeout=timeout), items) if r]
+if os.path.exists("PAUSED"):  # chen 要求暂停扫描时仓库里放 PAUSED 文件，删掉即恢复
+    print("paused")
+    raise SystemExit(0)
 res = collect(ROOMS, 20, 6)
 got = {r[1] for r in res}
 missing = [it for it in ROOMS if it[1] not in got]
