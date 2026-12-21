@@ -1,6 +1,6 @@
 # PandaTV 女性主播 m3u 生成器（GitHub Actions 每5分钟运行）
 # 只包含未登录可公开观看的房间；19+/密码/付费房接口会拒绝，不绕过。
-import json, urllib.parse, urllib.request, concurrent.futures
+import json, urllib.parse, urllib.request, concurrent.futures, functools
 
 ROOMS = [
     ("리유❤️","liu0819"),("세랑✿","se26se26"),("미요☀","haruh1"),("옥지ღ","dhrwl57"),
@@ -85,25 +85,33 @@ TRANS = {
     "roses12":"夏努雅", "dlathf477":"林松", "juuni9613":"哇呜团佳允",
 }
 
-def one(item):
+def one(item, timeout=6):
     name, uid = item
     try:
         body = urllib.parse.urlencode({"action":"watch","userId":uid,"password":"","shareLinkType":""}).encode()
         req = urllib.request.Request("https://api.pandalive.co.kr/v1/live/play", data=body, headers={
             "User-Agent":"Mozilla/5.0","Origin":"https://www.pandalive.co.kr",
             "Referer":f"https://www.pandalive.co.kr/play/{uid}"})
-        d = json.load(urllib.request.urlopen(req, timeout=6))
+        d = json.load(urllib.request.urlopen(req, timeout=timeout))
         m = d.get("media") or {}
         if d.get("result") and m.get("isLive") and not m.get("isAdult") and not m.get("isPw"):
-            return name, uid, d["PlayList"]["hls"][0]["url"]
+            return name, uid, d["PlayList"]["hls"][0]["url"], m.get("user") or 0, m.get("likeCnt") or 0, m.get("fanCnt") or 0
     except Exception:
         pass
     return None
 
-with concurrent.futures.ThreadPoolExecutor(20) as ex:
-    res = [r for r in ex.map(one, ROOMS) if r]
+def collect(items, workers, timeout):
+    with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+        return [r for r in ex.map(functools.partial(one, timeout=timeout), items) if r]
+res = collect(ROOMS, 20, 6)
+got = {r[1] for r in res}
+missing = [it for it in ROOMS if it[1] not in got]
+if missing:  # 接口偶发失败/超时，慢速重试一轮没拿到的（没开播的会快速返回）
+    res += collect(missing, 6, 10)
+# 按人气从高到低排序：当前观看人数优先，其次点赞数、粉丝数
+res.sort(key=lambda r: (-r[3], -r[4], -r[5]))
 lines = ["#EXTM3U"]
-for name, uid, url in res:
+for name, uid, url, viewers, likes, fans in res:
     disp = f"{name}（{TRANS[uid]}）" if uid in TRANS else name
     lines.append(f'#EXTINF:-1 tvg-id="{uid}" group-title="PandaTV女性",{disp}')
     lines.append(f'#EXTVLCOPT:http-referrer=https://www.pandalive.co.kr/play/{uid}')
